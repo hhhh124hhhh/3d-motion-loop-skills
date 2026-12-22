@@ -1,4 +1,4 @@
-"""Analyze any 3D motion recording (engine-agnostic) with optional Godot capture."""
+"""Analyze any 3D motion recording (engine-agnostic) with Godot & Blender capture adapters."""
 import argparse
 import csv
 import json
@@ -36,6 +36,48 @@ def record_godot(args, out: Path) -> Path:
             "ffmpeg", "-v", "error", "-nostdin", "-i", str(out / "raw.avi"),
             "-c:v", "libx264", "-preset", "fast", "-crf", "16",
             "-pix_fmt", "yuv420p", "-c:a", "aac", str(movie),
+        ],
+        check=True,
+        timeout=args.timeout,
+    )
+    return movie
+
+
+def record_blender(args, out: Path) -> Path:
+    if not args.blend:
+        raise SystemExit("--engine blender requires --blend <path/to/file.blend>")
+    w, h = args.size.lower().split("x", 1)
+    frame_pattern = out / "blender_frames" / "frame_#####"
+    frame_pattern.parent.mkdir(parents=True, exist_ok=True)
+    expr = (
+        f"import bpy; s=bpy.context.scene; "
+        f"s.render.resolution_x={int(w)}; s.render.resolution_y={int(h)}; "
+        f"s.render.fps={int(args.fps)}; "
+        f"s.frame_start={int(args.frame_start)}; "
+        f"s.frame_end={int(args.frame_start + max(1, args.frames) - 1)}; "
+        f"s.render.image_settings.file_format='PNG'; "
+        f"s.render.filepath=r'{frame_pattern}'"
+    )
+    command = [
+        args.blender,
+        "--background",
+        str(args.blend.resolve()),
+        "--python-expr", expr,
+        "--render-anim",
+    ]
+    (out / "command.json").write_text(json.dumps(command, ensure_ascii=False, indent=2), encoding="utf8")
+    log = out / "blender.log"
+    with log.open("wb") as stream:
+        sp.run(command, stdout=stream, stderr=sp.STDOUT, timeout=args.timeout, check=True)
+    movie = out / "take.mp4"
+    sp.run(
+        [
+            "ffmpeg", "-y", "-v", "error", "-nostdin",
+            "-framerate", str(args.fps),
+            "-start_number", str(args.frame_start),
+            "-i", str(frame_pattern.parent / "frame_%05d.png"),
+            "-c:v", "libx264", "-preset", "fast", "-crf", "16",
+            "-pix_fmt", "yuv420p", str(movie),
         ],
         check=True,
         timeout=args.timeout,
@@ -116,13 +158,16 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     select = p.add_mutually_exclusive_group(required=True)
     select.add_argument("--video", type=Path, help="Analyze any existing video recording (engine-agnostic)")
-    select.add_argument("--scene", help="Record a Godot scene (requires --engine godot)")
+    select.add_argument("--scene", help="Record a Godot scene (--engine godot)")
+    select.add_argument("--blend", type=Path, help="Render a Blender animation (--engine blender)")
 
-    p.add_argument("--engine", choices=["godot"], default="godot", help="Capture engine adapter when using --scene")
+    p.add_argument("--engine", choices=["godot", "blender"], default="godot", help="Capture engine adapter")
     p.add_argument("--before", type=Path, help="Optional baseline video for before/after comparison")
     p.add_argument("--out", type=Path, default=Path("captures"), help="Output root directory")
     p.add_argument("--project", type=Path, default=Path.cwd(), help="Engine project root (for capture mode)")
     p.add_argument("--godot", default="godot", help="Godot executable path")
+    p.add_argument("--blender", default="blender", help="Blender executable path")
+    p.add_argument("--frame-start", type=int, default=1, help="Start frame for Blender capture")
     p.add_argument("--size", default="1280x720", help="Capture resolution WxH")
     p.add_argument("--fps", type=int, default=60, help="Fixed FPS for capture mode")
     p.add_argument("--frames", type=int, default=1020, help="Max frames to capture")
@@ -137,6 +182,8 @@ def main() -> None:
 
     if args.video:
         movie = args.video
+    elif args.blend or args.engine == "blender":
+        movie = record_blender(args, out)
     elif args.engine == "godot":
         movie = record_godot(args, out)
     else:

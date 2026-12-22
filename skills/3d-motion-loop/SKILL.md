@@ -30,6 +30,7 @@ description: >
    python "<skill>/scripts/analyze_take.py" --video captures/current.mp4 --before captures/previous.mp4
    ```
    - 运动峰值和音量峰值只用于提示回看窗口（运镜、闪白、BGM 也会造成峰值）。
+   - 用 [extract_contact_sheet.py](scripts/extract_contact_sheet.py) 从峰值窗或指定区间导出带时间戳的连续帧拼图（contact sheet）与可选慢放片段，大幅节省视觉评审成本。
    - 先用正常速度看完整段（含音轨），慢放只用于解释已发现的问题。
    - **禁止**仅凭静帧、帧差、脚本断言或“骨骼在动”就宣布动作自然。
 4. **Triage（分层定位）**  
